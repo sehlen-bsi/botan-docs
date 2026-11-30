@@ -22,8 +22,8 @@ raw shared secret are each 32 bytes for all three sets.
      - Ring length :math:`n` (bits)
      - Codeword length :math:`L` (bits)
      - Message length :math:`b` (bytes)
-     - Key weight
-     - Encryption weight
+     - Key weight :math:`\omega`
+     - Encryption weight :math:`\omega_r=\omega_e`
      - Public key (bytes)
      - Ciphertext (bytes)
    * - HQCr4-1
@@ -74,8 +74,12 @@ The algorithms below describe the raw KEM before any optional Botan key
 derivation function. In [HQC-5.1]_, :math:`k` is the dimension of the binary
 concatenated code, hence the length of its input message in bits. For HQC-1,
 HQC-3 and HQC-5, :math:`k` is 128, 192 and 256, respectively. The message
-length in bytes is :math:`b=k/8`. The key and encryption weights in the table
-count the nonzero coefficients of the respective binary vectors.
+length in bytes is :math:`b=k/8`. The Hamming weight of a binary vector is
+the number of its nonzero coefficients. The secret-key vectors have Hamming
+weight :math:`\omega`. The encryption randomness vectors have Hamming weight
+:math:`\omega_r` and the encryption error vector has Hamming weight
+:math:`\omega_e`. These two encryption weights are equal in all three
+parameter sets.
 
 Each ring element has :math:`n` binary coefficients, where :math:`n` is the
 ring length in the table. With :math:`X` denoting the polynomial variable,
@@ -118,14 +122,22 @@ Key Generation
       Use its output bytes as input to the uniform fixed-weight rejection
       sampler (Section 3.3 of [HQC-5.1]_) to generate :math:`y`. Starting
       with the next unread byte of the same state, apply the sampler again
-      to generate :math:`x`. Both vectors have the key weight of the selected
-      parameter set.
+      to generate :math:`x`. Both :math:`x` and :math:`y` have Hamming weight
+      exactly :math:`\omega`: exactly :math:`\omega` of their :math:`n`
+      coefficients are one, i.e. 67 for HQC-1, 101 for HQC-3 and 132 for
+      HQC-5.
    4. Apply SHAKE256 to the 32-byte seed :math:`a` and read
       :math:`\lceil n/8\rceil` output bytes. Clear the unused high bits in
       the last byte and interpret the result as the ring element :math:`h`.
       Compute :math:`s=x+h y`.
    5. Return :math:`ek=a\mathbin\|\mathrm{pack}(s)` and the master seed :math:`dk`.
-      Importing this seed into Botan repeats the public-key derivation.
+
+Botan's serialized private key is the 32-byte master seed :math:`dk`. On
+import, Botan rejects an input that is not exactly 32 bytes long. It takes
+the supplied bytes as :math:`dk` in place of the RNG draw in step 1 and
+repeats the remainder of step 1 and steps 2 to 4 to recompute
+:math:`ek=a\mathbin\|\mathrm{pack}(s)` as in step 5. The vectors :math:`x`
+and :math:`y` are discarded after this derivation.
 
 .. _pubkey/hqc/encapsulation:
 
@@ -144,22 +156,27 @@ Encapsulation
       :math:`G` (SHA3-512 with suffix byte ``0x00``) to
       :math:`H(ek)\mathbin\|m\mathbin\|\mathrm{salt}`. Split the result into
       the 32-byte :math:`K` and the 32-byte encryption seed :math:`\theta`.
-   3. Recover :math:`a,s` from :math:`ek` and derive :math:`h` from :math:`a`
-      as in step 4 of key generation. Initialize a fresh SHAKE256 state and
+   3. Recover :math:`a,s` from :math:`ek`. Expand :math:`a` to the ring
+      element :math:`h` with SHAKE256 in the same way as in step 4 of key
+      generation. Initialize a fresh SHAKE256 state and
       absorb :math:`\theta`. Apply the fixed-weight encryption sampler
       (Section 3.3 of [HQC-5.1]_) three times to the successive output bytes
       of this state to generate :math:`r_2`, :math:`e`, and :math:`r_1`, in that
-      order. Each vector has the encryption weight of the selected parameter set.
+      order. :math:`r_1` and :math:`r_2` have Hamming weight exactly
+      :math:`\omega_r` and :math:`e` has Hamming weight exactly
+      :math:`\omega_e` (76, 114 and 150 for HQC-1, HQC-3 and HQC-5).
    4. Compute :math:`u=r_1+h r_2` and :math:`z=s r_2+e` in the ring. Both
       results have :math:`n` bits. Encode the message :math:`m` to obtain the
       codeword :math:`C(m)`. Let :math:`L` be its length in bits. XOR the
       codeword with the first :math:`L` bits of :math:`z` to obtain the second
-      ciphertext component :math:`v=C(m)+T(z)`.
-      For HQC-1, :math:`z` has 17669 bits and the codeword has 17664 bits,
-      so the last five bits of :math:`z` are discarded. The first ciphertext
-      component :math:`u` retains all :math:`n` bits.
+      ciphertext component: :math:`v=C(m)+T(z)` [#hqc_truncation]_.
+      The first ciphertext component :math:`u` retains all :math:`n` bits.
    5. Return :math:`c=\mathrm{pack}(u)\mathbin\|\mathrm{pack}(v)\mathbin\|\mathrm{salt}`
       and :math:`K`.
+
+.. [#hqc_truncation]
+   Depending on the parameter set, :math:`T` discards the last five to 37
+   bits of :math:`z`.
 
 .. _pubkey/hqc/decapsulation:
 
@@ -304,13 +321,19 @@ specified operations or the inputs accepted by Botan.
   The standalone Rust API also offers a cached expanded key, an option
   mentioned in v5.1. The C ABI used by Botan exposes the seed-based path.
 
-* **Fixed-weight samplers (Section 3.3).** In ``rust/src/vector/mod.rs``,
-  the key sampler reduces each 24-bit candidate using Barrett reduction and
-  scans all previously accepted indices. The specification skips out-of-range
-  candidates immediately and stops scanning at the first duplicate. The same
-  candidates are accepted in the same order. The encryption sampler resolves
-  collisions with masks, and both samplers construct the packed vector by
-  scanning destination words. The pseudocode sets the indexed bits directly.
+* **Fixed-weight samplers (Section 3.3).** To choose which bits of a secret
+  vector to set to one, the key sampler reads three bytes at a time from
+  SHAKE256 as a little-endian integer :math:`z`. It selects bit position
+  :math:`z\bmod n` if :math:`z<n\lfloor 2^{24}/n\rfloor` and that position
+  has not already been selected for this vector. The specification's
+  ``SampleSupport1`` skips an out-of-range value immediately and stops its
+  duplicate check at the first match. Botan uses Barrett reduction and checks
+  every previously selected position. Given the same SHAKE256 input stream,
+  the two procedures therefore set the same bits in :math:`y` and consume
+  the same number of bytes, so sampling :math:`x` begins at the same byte.
+  The encryption sampler resolves collisions with masks, and both samplers
+  construct the packed vector by scanning destination words. The pseudocode
+  sets the indexed bits directly.
 
 * **Polynomial multiplication (Section 3.4, Table 5).** The specification
   describes parameter-specific combinations of Toom–Cook and Karatsuba.
@@ -318,32 +341,32 @@ specified operations or the inputs accepted by Botan.
   sets and schoolbook multiplication at 16 words or fewer. Reduction modulo
   :math:`X^n-1` gives the same ring product.
 
-* **Reed–Solomon syndrome evaluation (Section 3.5.2, pp. 26 and 28).**
-  Let :math:`r_j` be the received Reed–Solomon symbol at zero-based position
-  :math:`j`, and let :math:`\alpha` be the primitive element ``0x03`` of
-  :math:`\mathbb{F}_{2^8}`. Page 26 defines the :math:`i`-th syndrome
-  :math:`S_i=r(\alpha^i)` for the received polynomial
-  :math:`r(X)=\sum_j r_j X^j`, with :math:`i` starting at 1.
-  On p. 28, ``RS.Decode.EvaluatePoly`` uses
-  the current power in step 4 and advances it in step 5. Botan's
-  ``compute_syndromes`` uses precomputed powers for the same evaluation:
-  the factor for :math:`r_j` in :math:`S_i` is :math:`(\alpha^i)^j`.
-
-* **Reed–Solomon error correction (Section 3.5.2).** The pseudocode evaluates the
-  locator at the systematic message positions and uses its odd part to
-  compute the correction there. In ``rust/src/code/reed_solomon.rs``, Rust
-  finds the locator roots with an
+* **Reed–Solomon decoding (Section 3.5.2).** The syndromes are the specified
+  values :math:`S_i=r(\alpha^i)`. Botan's ``compute_syndromes`` takes the
+  powers :math:`(\alpha^i)^j` from a precomputed table, whereas
+  ``RS.Decode.EvaluatePoly`` advances a running power. For error correction,
+  the pseudocode evaluates the locator at the systematic message positions and
+  uses its odd part to compute the correction there. In
+  ``rust/src/code/reed_solomon.rs``, Rust finds the locator roots with an
   additive FFT and computes error magnitudes from products over error
   locations. It corrects the shortened codeword before extracting the
-  message. Within the correction radius this recovers the uniquely determined
-  message. Outside that radius the decoder returns a best-effort candidate
-  whose acceptance is decided by KEM re-encryption.
+  message. Furthermore, ``compute_elp`` does not bound the tracked locator
+  degree by the correction capacity :math:`t_1`, as
+  ``RS.Decode.ComputeErrorLocatorPolynomial`` does, and ``compute_z_poly``
+  clears the coefficients above that degree. Within the correction radius
+  both procedures recover the uniquely determined message. Outside that
+  radius each returns a best-effort candidate, and the two candidates need
+  not be equal. Acceptance is decided by KEM re-encryption, so the shared
+  secret differs only if exactly one of the candidates re-encrypts to the
+  received ciphertext.
 
 * **Reed–Muller encoding (Section 3.5.3).** The published encoder selects rows
   of a byte matrix. ``rust/src/code/reed_muller.rs`` combines equivalent masks
-  in four 32-bit words. The decoder reverses bit indices within each byte
-  when accumulating the duplicated words. This preserves the specified byte
-  order and the smallest-index tie rule in the Hadamard peak search.
+  in four 32-bit words. The decoder agrees with
+  ``dRM.Decode.ExpandAndSum``: it reads the duplicated words as 32-bit words
+  and reverses the bit index within each byte, as the pseudocode does with bit
+  index :math:`7-k`. The Hadamard transform and the smallest-index tie rule
+  of the peak search follow the specification.
 
 * **Implicit rejection (Section 3.7).** The specification's final condition
   includes a decoder failure symbol as well as ciphertext inequality. Its
