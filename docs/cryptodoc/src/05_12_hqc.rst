@@ -70,6 +70,74 @@ implements the KEM transform, public-key encryption, vector arithmetic and
 error-correcting codes. ABI errors return as integer status codes that the
 C++ adapter maps to Botan exceptions.
 
+.. _pubkey/hqc/build_system:
+
+Build System
+^^^^^^^^^^^^
+
+If the module is enabled, ``configure.py`` generates a build rule for make
+and for ninja that invokes ``rustc`` directly on the crate's ``src/lib.rs``.
+Cargo is not involved in the library build. As the crate has no runtime
+dependencies, the build requires no access to a package registry. The
+compiler is selected with the option ``--rustc`` and must support the Rust
+2024 edition (Rust 1.85 or later). The optimization level and the debug
+information follow the corresponding Botan build options. The resulting
+archive is linked into the shared library, which does not export the Rust
+symbols. For the static library, ``src/scripts/build_hqc_archive.py`` merges
+the members of the Rust archive with Botan's object files. ``configure.py``
+rejects amalgamation builds and targets other than native GNU/Linux when the
+module is enabled.
+
+.. _pubkey/hqc/ci_tests:
+
+CI Tests
+^^^^^^^^
+
+The workflow ``.github/workflows/hqc.yml`` runs on every push and pull
+request on Ubuntu 24.04, once with make and once with ninja as the build
+tool. It performs the following checks:
+
+* ``cargo test --release --locked`` for the crate. This runs the crate's
+  unit tests, known-answer tests and documentation tests. It is the only step
+  that requires Cargo and the crate's development dependencies, for instance
+  the ``sha3`` crate that implements the hash callbacks in the tests.
+  As of revision ``497821e66`` of the branch, this step includes the
+  following tests of the handling of secret memory and of the C ABI:
+
+  * The release-time inspection tests in ``kem/tests_release.rs``. The
+    allocator of the test binary, ``InspectingAllocator``, examines every
+    heap block at the moment of its release. The three tests
+    ``successful_operations_release_only_erased_memory``,
+    ``failed_allocations_release_only_erased_memory`` and
+    ``failed_hash_callbacks_release_only_erased_memory`` run key generation,
+    encapsulation and decapsulation for every parameter set, on the success
+    path and with an allocation or a hash callback failing at each possible
+    position. They check that no released block contains the encapsulated
+    message and that the working buffers of the polynomial multiplication
+    are zero when released. Stack memory and registers are outside the
+    reach of this inspection.
+  * ``release_inspection_detects_unerased_blocks``, a self-test confirming
+    that the inspection reports a block that is released without erasure.
+  * ``keypair_accepts_adjacent_dk_and_seed`` in ``capi.rs``, which calls the
+    key generation entry point with the decapsulation key and the seed
+    placed adjacently in one allocation and expects the same result as for
+    separate allocations.
+  * Two documentation tests on the trait ``SecretElement`` in ``secmem.rs``.
+    One of them is a ``compile_fail`` test establishing that a secure buffer
+    of an unsupported element type, for instance ``bool``, does not compile.
+* A default configuration, i.e. one without ``--enable-modules=hqc``, leaves
+  HQC disabled.
+* ``botan-test hqc`` passes in a minimized build with the shared and the
+  static library, and again in a build with the static library alone.
+* A small program that generates an HQC key from a seed is compiled and
+  linked against the installed static library using ``pkg-config``, and is
+  then executed.
+
+.. _pubkey/hqc/algorithm_implementation:
+
+Algorithm Implementation
+------------------------
+
 The algorithms below describe the raw KEM before any optional Botan key
 derivation function. In [HQC-5.1]_, :math:`k` is the dimension of the binary
 concatenated code, hence the length of its input message in bits. For HQC-1,
@@ -104,7 +172,7 @@ begins with the bytes ``81 01`` (hexadecimal).
 .. _pubkey/hqc/key_generation:
 
 Key Generation
---------------
+^^^^^^^^^^^^^^
 
 .. admonition:: HQC Key Generation
 
@@ -142,7 +210,7 @@ and :math:`y` are discarded after this derivation.
 .. _pubkey/hqc/encapsulation:
 
 Encapsulation
--------------
+^^^^^^^^^^^^^
 
 .. admonition:: HQC Encapsulation
 
@@ -181,7 +249,7 @@ Encapsulation
 .. _pubkey/hqc/decapsulation:
 
 Decapsulation
--------------
+^^^^^^^^^^^^^
 
 .. admonition:: HQC Decapsulation
 
@@ -213,7 +281,7 @@ Decapsulation
 .. _pubkey/hqc/algorithms:
 
 Implementation Functions
-------------------------
+^^^^^^^^^^^^^^^^^^^^^^^^
 
 The three C++ entry points in ``hqc.cpp`` call the Rust implementation through
 the C ABI. The Rust file paths in the table are relative to
@@ -304,6 +372,81 @@ the C ABI. The Rust file paths in the table are relative to
      - `code/reed_muller.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_muller.rs#L226>`__
      - dRM.Encode, dRM.Decode (3.5.3)
 
+.. _pubkey/hqc/constant_time:
+
+Constant Time Implementation
+----------------------------
+
+The statements in this section describe the operations in the Rust source of
+[HQC-Botan]_. They do not establish constant-time execution of compiled code.
+
+.. _pubkey/hqc/constant_time/support_sampling:
+
+Support Sampling
+^^^^^^^^^^^^^^^^
+
+A fixed-weight vector is sampled in two steps (Section 3.3 of [HQC-5.1]_).
+First, the support is generated, i.e. the list of the bit positions that are
+set to one. Second, ``vect_write_support_to_vector`` sets these bits in the
+packed vector. The positions are secret for the key vectors :math:`x,y` and
+for the encryption vectors :math:`r_1,r_2,e`.
+
+**Encryption vectors.**
+`vect_generate_random_support2 <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L95>`__
+implements ``SampleSupport2``. It reads :math:`4w` bytes from SHAKE256 in a
+single request, where :math:`w` is the weight of the vector. Each 32-bit value
+is mapped to its range by one multiplication and one shift. The subsequent
+collision pass has fixed loop bounds, compares each position with all later
+ones and replaces a colliding position through a mask. The sequence of
+operations and the number of bytes read thus do not depend on the sampled
+values.
+
+**Key vectors.**
+`vect_generate_random_support1 <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L55>`__
+implements ``SampleSupport1``, a rejection sampler. A single iteration is free
+of secret-dependent branches: the threshold test yields a mask, the reduction
+modulo :math:`n` is a Barrett reduction, and the duplicate check compares the
+candidate with every previously selected position. The number of iterations,
+and with it the number of bytes read from SHAKE256, varies, since a candidate
+is discarded if it is not below the threshold or if it repeats a selected
+position. The probability that a candidate fails the threshold test is about
+0.06 % for HQC-1, 0.21 % for HQC-3 and 0.03 % for HQC-5. This sampler runs
+during key generation and, as Botan's private key is the master seed, in every
+decapsulation.
+
+The variable number of iterations does not reveal information about
+:math:`x` or :math:`y`. An observer of the timing learns at most, for each
+iteration, whether the candidate was accepted. A candidate that fails the
+threshold test is discarded, and an accepted candidate is uniformly
+distributed over the :math:`n` positions irrespective of the preceding
+rejections. Once :math:`i` positions have been selected, a candidate repeats
+one of them with probability :math:`i/n`, whichever positions these are. If
+the SHAKE256 output is modelled as uniformly random, the sequence of
+acceptance decisions is therefore statistically independent of the resulting
+support. For a given key this sequence is a fixed function of the seed
+:math:`d`. Deriving the seed or the vectors from it would require inverting
+SHAKE256.
+
+**Memory access.** The above argument only concerns the number of
+iterations. With respect to cache-timing attacks it is additionally relevant
+that no memory address depends on a position. Both samplers hold the positions
+as values in an array of :math:`w` elements that is read in index order. The
+duplicate check compares values and does not look up the candidate in a bit
+array.
+`vect_write_support_to_vector <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L141>`__
+visits every 64-bit word of the destination vector and, for each word, selects
+the bits to set from all :math:`w` positions through masks. In contrast, the
+pseudocode of ``ComputeVectorFromSupport`` writes directly to byte
+:math:`\lfloor\mathrm{support}[i]/8\rfloor`. With 64-byte cache lines, such an
+access would expose each position up to a range of 512 bit positions.
+
+**Limitations.** To form the mask of a bit within its word,
+``vect_write_support_to_vector`` shifts by a secret amount (``1u64 << pos``).
+This is constant time only on processors whose shift instructions have an
+execution time independent of the shift amount. The source marks this line
+with a corresponding comment. The later use of the sampled vectors, in
+particular the ring multiplication, is not covered by this subsection.
+
 Comparison with HQC v5.1
 ------------------------
 
@@ -317,7 +460,8 @@ specified operations or the inputs accepted by Botan.
   total length and passes the bytes to a deterministic Rust entry point.
   For the same message and salt the resulting ciphertext and key agree.
   Botan stores the seed and its derived public key. Its stateless decapsulation
-  call expands the seed afresh, including variable-time rejection sampling.
+  call expands the seed afresh, including variable-time rejection sampling
+  (see :ref:`pubkey/hqc/constant_time/support_sampling`).
   The standalone Rust API also offers a cached expanded key, an option
   mentioned in v5.1. The C ABI used by Botan exposes the seed-based path.
 
