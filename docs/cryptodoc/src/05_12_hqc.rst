@@ -84,9 +84,46 @@ compiler is selected with the option ``--rustc`` and must support the Rust
 information follow the corresponding Botan build options. The resulting
 archive is linked into the shared library, which does not export the Rust
 symbols. For the static library, ``src/scripts/build_hqc_archive.py`` merges
-the members of the Rust archive with Botan's object files. ``configure.py``
-rejects amalgamation builds and targets other than native GNU/Linux when the
-module is enabled.
+the members of the Rust archive with Botan's object files.
+
+The build system integration currently has the restrictions listed in the
+following table. If the module is enabled in a configuration that falls under
+one of them, ``configure.py`` terminates with an error.
+
+.. raw:: latex
+
+   \begingroup
+   \sphinxsetup{TableRowColorOdd={gray}{1}, TableRowColorEven={gray}{0.86}}
+
+.. raw:: html
+
+   <style>
+   table.hqc-build-restrictions tbody tr:nth-child(odd) { background-color: #ffffff; }
+   table.hqc-build-restrictions tbody tr:nth-child(even) { background-color: #dbdbdb; }
+   </style>
+
+.. list-table:: Current restrictions of the HQC build system integration
+   :header-rows: 1
+   :widths: 35 65
+   :class: hqc-build-restrictions
+
+   * - Restriction
+     - Reason
+   * - Only native GNU/Linux targets are supported. Other operating systems
+       and cross compilation are refused.
+     - The general approach of the integration is to be reviewed by the
+       Botan maintainer first. Support for further platforms is deferred
+       until then.
+   * - Amalgamation builds (``--amalgamation``) are not supported.
+     - The amalgamation consists of a single header and a single C++ source
+       file. A straightforward integration of the Rust crate into these two
+       files is not possible. The Rust library would have to be built
+       separately and linked to the code compiled from the amalgamation. A
+       solution for this still needs to be determined.
+
+.. raw:: latex
+
+   \endgroup
 
 .. _pubkey/hqc/ci_tests:
 
@@ -426,6 +463,19 @@ acceptance decisions is therefore statistically independent of the resulting
 support. For a given key this sequence is a fixed function of the seed
 :math:`d`. Deriving the seed or the vectors from it would require inverting
 SHAKE256.
+
+Besides the number of iterations, two further properties of the sampler
+depend on the acceptance decisions: the number of previously selected
+positions that the duplicate check scans, and the index of the array element
+to which a candidate is written. Both are determined by the number of
+candidates accepted so far. They hence reveal the same sequence of decisions
+and no further information. A tool that checks for secret-dependent branches
+and memory addresses reports all three, since the decisions are computed from
+the secret SHAKE256 output. The implementation therefore declares each
+acceptance decision as public to such a tool through a callback that Botan
+implements with ``CT::unpoison``. The candidate positions are not declared
+public, so that a dependency of a branch or a memory address on a position
+is still reported.
 
 **Memory access.** The above argument only concerns the number of
 iterations. With respect to cache-timing attacks it is additionally relevant
