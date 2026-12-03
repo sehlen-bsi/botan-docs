@@ -494,8 +494,89 @@ access would expose each position up to a range of 512 bit positions.
 ``vect_write_support_to_vector`` shifts by a secret amount (``1u64 << pos``).
 This is constant time only on processors whose shift instructions have an
 execution time independent of the shift amount. The source marks this line
-with a corresponding comment. The later use of the sampled vectors, in
-particular the ring multiplication, is not covered by this subsection.
+with a corresponding comment. How the compiler translates this shift is
+treated in :ref:`pubkey/hqc/constant_time/compiler_optimization`. The later
+use of the sampled vectors, in particular the ring multiplication, is not
+covered by this subsection.
+
+.. _pubkey/hqc/constant_time/compiler_optimization:
+
+Timing-vulnerabilities caused through compiler optimization
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+As stated at the beginning of :ref:`pubkey/hqc/constant_time`, a source
+without secret-dependent branches does not establish that the compiled code
+has none. The compiler may replace a masked operation by a conditional jump
+if it can derive that the mask is the result of a comparison and thus either
+zero or all ones. Such cases are found by running the tests of Botan under
+the tool described in :ref:`pubkey/hqc/constant_time/support_sampling`, which
+reports each branch and each memory address that depends on a secret. The
+table below lists the cases found in this way on x86-64 (GNU/Linux) with the
+crate compiled by rustc 1.97.1 at optimization level 3, together with the
+countermeasure that was applied to each. Another compiler version or target
+architecture may translate the same source differently.
+
+**Value barrier.** The countermeasure used is a *value barrier*, implemented
+in the module ``ct`` of the crate (``value_barrier_u32``,
+``value_barrier_u64``). Such a function returns its argument unchanged, but
+hides it from the optimizer. On x86-64 and AArch64 the value is passed
+through an inline assembly statement that contains no instruction; on other
+architectures it is written to memory and read back with a volatile read.
+The compiler can then use neither the way the value was computed nor the set
+of values it may take when it translates the operations that follow. A mask
+that has passed the barrier is an arbitrary integer to the compiler, so that
+no comparison is left which it could turn into a conditional jump. The method
+corresponds to ``CT::value_barrier``, which the constant-time code of Botan
+uses for the same purpose.
+
+The value barrier has the following limitations:
+
+- Neither the language nor the compiler guarantees its effect. That the
+  compiler does not analyse the content of an assembly statement is a
+  property of the current compilers. The compiled code thus has to be checked
+  with the above tool for each compiler version and target.
+- It only hides a value. An instruction whose execution time depends on its
+  operands on a given processor remains variable time. This applies to the
+  shift by a secret amount named under "Limitations" in
+  :ref:`pubkey/hqc/constant_time/support_sampling`.
+- A loop that contains a value barrier is not vectorized by the compiler.
+- The volatile read used on the other architectures stores and loads the
+  value at each use.
+
+.. list-table:: Timing vulnerabilities introduced by the compiler and their countermeasures
+   :header-rows: 1
+   :class: longtable
+   :widths: 20 45 20 15
+
+   * - Location
+     - Observed issue
+     - Countermeasure
+     - Limitations
+   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L167-L171>`__,
+       ``vect_write_support_to_vector``, lines 167--171
+     - For each word of the vector, the word index of each position is
+       compared with the index of that word, and the result is applied as a
+       mask. The compiler vectorizes this loop, but translates the remaining
+       iterations, i.e. those for the last :math:`w \bmod 4` positions, to a
+       conditional jump on the comparison. The jump reveals the 64-bit word
+       in which a secret position lies.
+     - Value barrier on the mask. The comparison is then compiled to
+       instructions that set the mask without a jump.
+     - General limitation of the value-barrier method.
+   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L151>`__,
+       ``vect_write_support_to_vector``, line 151
+     - This issue is related to a secret-dependent shift and has two main aspects: First, on x86-64 and AArch64 the execution time of neither
+       depends on the shift amount, so that this report does not indicate a
+       leak on these architectures. Second, the shift by a secret value (``1u64 << pos``) is still reported by the applied timing-side-channel detection mechanism on the reference platform due to the corresponding code having been vectorized by the compiler. The tool
+       reports the vector shift instruction, but not the scalar shift
+       instruction. Forcing the compiler to apply the latter is therefore a countermeasure to suppress the false positive. 
+     - Value barrier on the shift amount, which makes the compiler use the
+       scalar shift instruction. 
+     - Variable time shift instructions on other
+       processors remains uncovered; the general limitation of the value-barrier method applies.
+
+The line numbers refer to the revision of [HQC-Botan]_, which precedes the
+countermeasures.
 
 Comparison with HQC v5.1
 ------------------------
