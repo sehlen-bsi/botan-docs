@@ -604,6 +604,33 @@ The value barrier has the following limitations:
        its callers.
      - General limitation of the value-barrier method. The inner loop of the
        encoder is no longer vectorized.
+   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L238-L244>`__,
+       ``compute_z_poly``, lines 238--244
+     - The coefficients of the error locator polynomial above its degree are
+       cleared through a mask that is computed from the degree. The compiler
+       replaces the mask by a conditional jump on the comparison of the
+       coefficient index with the degree. The jump reveals the degree, which
+       is the number of erroneous symbols that the Reed-Solomon decoder
+       corrects during decapsulation.
+     - Value barrier on the mask, and on the mask of the same form in the
+       second loop of the function (line 250).
+     - General limitation of the value-barrier method.
+   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L289-L298>`__,
+       ``compute_error_values``, lines 289--298 and 326--335, with the mask
+       computed in ``mask_nonzero_i32``, line 267
+     - Two loops run over all symbol positions and process, in an inner loop
+       of fixed length, those positions that are marked as erroneous. The
+       mark is applied as a mask, which is the same for the whole inner loop.
+       The compiler tests the mark once per position and skips the inner loop
+       by a conditional jump if it is zero. The jumps reveal which symbols
+       are erroneous and thus also their number.
+     - Value barrier on the mask returned by ``mask_nonzero_i32``. This
+       covers both masks of the inner loops, i.e. also the one that depends
+       on the number of errors found so far. The mask that compares the loop
+       index with the number of errors (line 319) passes the value barrier
+       as well.
+     - General limitation of the value-barrier method. The inner loops are
+       no longer vectorized.
 
 .. raw:: latex
 
