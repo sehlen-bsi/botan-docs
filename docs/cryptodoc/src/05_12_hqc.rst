@@ -543,6 +543,12 @@ The value barrier has the following limitations:
 - The volatile read used on the other architectures stores and loads the
   value at each use.
 
+.. raw:: latex
+
+   \begingroup
+   \let\hqcorigunderscore\_
+   \renewcommand{\_}{\hqcorigunderscore\allowbreak}
+
 .. list-table:: Timing vulnerabilities introduced by the compiler and their countermeasures
    :header-rows: 1
    :class: longtable
@@ -574,6 +580,34 @@ The value barrier has the following limitations:
        scalar shift instruction. 
      - Variable time shift instructions on other
        processors remains uncovered; the general limitation of the value-barrier method applies.
+   * - `gf/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/gf/mod.rs#L163-L178>`__,
+       ``gf_carryless_mul``, lines 163--178, as called through ``gf_mul`` in
+       ``reed_solomon_encode``
+       (`code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L81>`__,
+       line 81)
+     - The multiplication in :math:`\mathrm{GF}(2^8)` processes its first
+       operand in four windows of two bits and selects, through masks, one of
+       four multiples of the second operand for each window. In the
+       Reed-Solomon encoder the first operand is a value derived from the
+       message, which is multiplied with each coefficient of the generator
+       polynomial in an inner loop. The compiler vectorizes this loop over
+       the coefficients and moves the selection out of it in the form of
+       conditional jumps that compare each window with the values 1, 2 and 3.
+       These twelve jumps per message byte reveal the first operand
+       completely. As the generator polynomial is public, the sequence of
+       these operands determines the message :math:`m`, from which the
+       shared secret is derived.
+     - Value barrier on the masks in ``gf_carryless_mul``, including the mask
+       for the top bit of the second operand, which has the same form. The
+       selection is then compiled without a jump on the windows. The
+       countermeasure is placed in the multiplication, so that it covers all
+       its callers.
+     - General limitation of the value-barrier method. The inner loop of the
+       encoder is no longer vectorized.
+
+.. raw:: latex
+
+   \endgroup
 
 The line numbers refer to the revision of [HQC-Botan]_, which precedes the
 countermeasures.
