@@ -10,7 +10,7 @@ to recover a message from a noisy codeword. A salted Fujisaki–Okamoto transfor
 encryption scheme into a KEM with implicit rejection.
 
 This section describes the Botan development branch ``add-hqc-rust`` at
-revision ``97db152bb`` [HQC-Botan]_. The comparison uses the HQC team's
+revision ``05f993e95`` [HQC-Botan]_. The comparison uses the HQC team's
 specification v5.1 of 9 November 2026 [HQC-5.1]_. Botan exposes the three
 parameter sets under the algorithm name ``HQCr4``. The raw private key and the
 raw shared secret are each 32 bytes for all three sets.
@@ -64,11 +64,17 @@ In ``hqc.cpp``, ``HQC_PublicKey`` and ``HQC_PrivateKey`` expose Botan's key
 and KEM interfaces. The adapter in ``hqc_ffi.cpp`` calls the stateless C ABI
 defined in ``rust/include/hqc_c_api.h``. Each operation receives a parameter-set
 identifier, byte buffers with explicit lengths, and callbacks. The caller owns
-the output buffers. Botan supplies the randomness, SHA3-256, SHA3-512,
-incremental SHAKE256, and allocation and release of secret buffers. Rust
+the output buffers. The buffers passed to one call must have the exact
+lengths of the parameter set, and an output buffer must not overlap any
+other buffer of that call. Botan supplies the randomness, SHA3-256, SHA3-512,
+incremental SHAKE256, allocation and release of secret buffers, and a
+callback for a constant-time checker (see
+:ref:`pubkey/hqc/constant_time/support_sampling`). Rust
 implements the KEM transform, public-key encryption, vector arithmetic and
 error-correcting codes. ABI errors return as integer status codes that the
-C++ adapter maps to Botan exceptions.
+C++ adapter maps to Botan exceptions. The C ABI is internal to Botan: its
+header is not installed, and the shared library does not export its
+functions.
 
 .. _pubkey/hqc/build_system:
 
@@ -138,8 +144,8 @@ tool. It performs the following checks:
   unit tests, known-answer tests and documentation tests. It is the only step
   that requires Cargo and the crate's development dependencies, for instance
   the ``sha3`` crate that implements the hash callbacks in the tests.
-  As of revision ``497821e66`` of the branch, this step includes the
-  following tests of the handling of secret memory and of the C ABI:
+  This step includes the following tests of the handling of secret memory
+  and of the C ABI:
 
   * The release-time inspection tests in ``kem/tests_release.rs``. The
     allocator of the test binary, ``InspectingAllocator``, examines every
@@ -334,79 +340,79 @@ the C ABI. The Rust file paths in the table are relative to
      - Source file
      - Algorithm in HQC v5.1
    * - ``HQC_PrivateKey`` (RNG constructor)
-     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/hqc.cpp#L208>`__
+     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/hqc.cpp#L208>`__
      - HQC-KEM.Keygen, random seed (3.7)
    * - ``raw_kem_encrypt``
-     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/hqc.cpp#L95>`__
+     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/hqc.cpp#L95>`__
      - HQC-KEM.Encaps, message and salt (3.7)
    * - ``raw_kem_decrypt``
-     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/hqc.cpp#L124>`__
+     - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/hqc.cpp#L124>`__
      - HQC-KEM.Decaps, Botan entry point (3.7)
    * - ``crypto_kem_keypair_derand``
-     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L87>`__
+     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L88>`__
      - HQC-KEM.Keygen, given the master seed (3.7)
    * - ``crypto_kem_enc_derand``
-     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L151>`__
+     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L152>`__
      - HQC-KEM.Encaps, given the message and salt (3.7)
    * - ``crypto_kem_dec``
-     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L254>`__
+     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L256>`__
      - HQC-KEM.Decaps (3.7)
    * - ``expand_master_seed``
-     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L33>`__
+     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L34>`__
      - HQC-KEM.Keygen, steps 3–5. HQC-KEM.Decaps, steps 2–4 and 6 (3.7)
    * - ``decapsulate_expanded``
-     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L272>`__
+     - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L277>`__
      - HQC-KEM.Decaps, steps 7–16 (3.7)
    * - ``hqc_pke_keygen``
-     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L37>`__
+     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L37>`__
      - HQC-PKE.Keygen (3.6)
    * - ``hqc_pke_encrypt``
-     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L107>`__
+     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L107>`__
      - HQC-PKE.Encrypt (3.6)
    * - ``hqc_pke_decrypt_expanded``
-     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L181>`__
+     - `pke/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/pke/mod.rs#L181>`__
      - HQC-PKE.Decrypt, given the secret vector (3.6)
    * - ``hash_g``, ``hash_h``, ``hash_i``, ``hash_j``
-     - `symmetric/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/symmetric/mod.rs#L85>`__
+     - `symmetric/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/symmetric/mod.rs#L76>`__
      - G, H, I, J (3.1, Table 3)
    * - ``xof_init``, ``xof_init_dom_sep``
-     - `symmetric/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/symmetric/mod.rs#L60>`__
+     - `symmetric/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/symmetric/mod.rs#L51>`__
      - XOF.Init and XOF.Absorb (3.1), with a parameter byte for KEM seed expansion (3.7)
    * - ``CallbackXof::squeeze``
-     - `callbacks.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/callbacks.rs#L207>`__
+     - `callbacks.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/callbacks.rs#L269>`__
      - XOF.GetBytes (3.1)
    * - ``vect_truncate``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L324>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L319>`__
      - Truncate (3.2)
    * - ``vect_set_random``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L241>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L251>`__
      - SampleVect (3.3)
    * - ``vect_sample_fixed_weight1``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L194>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L204>`__
      - :math:`\mathrm{SampleFixedWeightVect}_{\$}` (3.3)
    * - ``vect_sample_fixed_weight2``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L218>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L228>`__
      - SampleFixedWeightVect (3.3)
    * - ``vect_generate_random_support1``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L55>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L56>`__
      - SampleSupport1 (3.3)
    * - ``vect_generate_random_support2``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L95>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L105>`__
      - SampleSupport2 (3.3)
    * - ``vect_write_support_to_vector``
-     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L141>`__
+     - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L151>`__
      - ComputeVectorFromSupport (3.3)
    * - ``vect_mul``
-     - `gf2x/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/gf2x/mod.rs#L176>`__
+     - `gf2x/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/gf2x/mod.rs#L178>`__
      - Vector multiplication modulo :math:`X^n-1` (3.4)
    * - ``code_encode``, ``code_decode``
-     - `code/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/mod.rs#L17>`__
+     - `code/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/mod.rs#L17>`__
      - C.Encode, C.Decode (3.5.1)
    * - ``reed_solomon_encode``, ``reed_solomon_decode``
-     - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L67>`__
+     - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L83>`__
      - RS.Encode, RS.Decode (3.5.2)
    * - ``reed_muller_encode``, ``reed_muller_decode``
-     - `code/reed_muller.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_muller.rs#L226>`__
+     - `code/reed_muller.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/reed_muller.rs#L233>`__
      - dRM.Encode, dRM.Decode (3.5.3)
 
 .. _pubkey/hqc/constant_time:
@@ -429,7 +435,7 @@ packed vector. The positions are secret for the key vectors :math:`x,y` and
 for the encryption vectors :math:`r_1,r_2,e`.
 
 **Encryption vectors.**
-`vect_generate_random_support2 <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L95>`__
+`vect_generate_random_support2 <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L105>`__
 implements ``SampleSupport2``. It reads :math:`4w` bytes from SHAKE256 in a
 single request, where :math:`w` is the weight of the vector. Each 32-bit value
 is mapped to its range by one multiplication and one shift. The subsequent
@@ -439,7 +445,7 @@ operations and the number of bytes read thus do not depend on the sampled
 values.
 
 **Key vectors.**
-`vect_generate_random_support1 <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L55>`__
+`vect_generate_random_support1 <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L56>`__
 implements ``SampleSupport1``, a rejection sampler. A single iteration is free
 of secret-dependent branches: the threshold test yields a mask, the reduction
 modulo :math:`n` is a Barrett reduction, and the duplicate check compares the
@@ -472,8 +478,10 @@ candidates accepted so far. They hence reveal the same sequence of decisions
 and no further information. A tool that checks for secret-dependent branches
 and memory addresses reports all three, since the decisions are computed from
 the secret SHAKE256 output. The implementation therefore declares each
-acceptance decision as public to such a tool through a callback that Botan
-implements with ``CT::unpoison``. The candidate positions are not declared
+acceptance decision as public to such a tool through a callback. Botan
+implements this callback with ``CT::unpoison`` if it is built with Valgrind
+support. Otherwise Botan does not provide the callback, and the
+implementation makes no call. The candidate positions are not declared
 public, so that a dependency of a branch or a memory address on a position
 is still reported.
 
@@ -483,7 +491,7 @@ that no memory address depends on a position. Both samplers hold the positions
 as values in an array of :math:`w` elements that is read in index order. The
 duplicate check compares values and does not look up the candidate in a bit
 array.
-`vect_write_support_to_vector <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L141>`__
+`vect_write_support_to_vector <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L151>`__
 visits every 64-bit word of the destination vector and, for each word, selects
 the bits to set from all :math:`w` positions through masks. In contrast, the
 pseudocode of ``ComputeVectorFromSupport`` writes directly to byte
@@ -513,7 +521,8 @@ the tool described in :ref:`pubkey/hqc/constant_time/support_sampling`, which
 reports each branch and each memory address that depends on a secret. The
 table below lists the cases found in this way on x86-64 (GNU/Linux) with the
 crate compiled by rustc 1.97.1 at optimization level 3, together with the
-countermeasure that was applied to each. Another compiler version or target
+countermeasure that was applied to each. Each issue was observed in the
+source as it was before the respective countermeasure. Another compiler version or target
 architecture may translate the same source differently.
 
 **Value barrier.** The countermeasure used is a *value barrier*, implemented
@@ -558,8 +567,8 @@ The value barrier has the following limitations:
      - Observed issue
      - Countermeasure
      - Limitations
-   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L167-L171>`__,
-       ``vect_write_support_to_vector``, lines 167--171
+   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L173-L181>`__,
+       ``vect_write_support_to_vector``, lines 173--181
      - For each word of the vector, the word index of each position is
        compared with the index of that word, and the result is applied as a
        mask. The compiler vectorizes this loop, but translates the remaining
@@ -569,8 +578,8 @@ The value barrier has the following limitations:
      - Value barrier on the mask. The comparison is then compiled to
        instructions that set the mask without a jump.
      - General limitation of the value-barrier method.
-   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L151>`__,
-       ``vect_write_support_to_vector``, line 151
+   * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L166>`__,
+       ``vect_write_support_to_vector``, line 166
      - This issue concerns a shift by a secret amount (``1u64 << pos``) and
        has two aspects. First, the compiler vectorizes the corresponding
        loop, and the tool reports the resulting vector shift instruction,
@@ -584,11 +593,11 @@ The value barrier has the following limitations:
        the scalar shift instruction.
      - Variable time shift instructions on other processors remain
        uncovered; the general limitation of the value-barrier method applies.
-   * - `gf/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/gf/mod.rs#L163-L178>`__,
-       ``gf_carryless_mul``, lines 163--178, as called through ``gf_mul`` in
+   * - `gf/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/gf/mod.rs#L166-L185>`__,
+       ``gf_carryless_mul``, lines 166--185, as called through ``gf_mul`` in
        ``reed_solomon_encode``
-       (`code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L81>`__,
-       line 81)
+       (`code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L94>`__,
+       line 94)
      - The multiplication in :math:`\mathrm{GF}(2^8)` processes its first
        operand in four windows of two bits and selects, through masks, one of
        four multiples of the second operand for each window. In the
@@ -608,8 +617,8 @@ The value barrier has the following limitations:
        its callers.
      - General limitation of the value-barrier method. The inner loop of the
        encoder is no longer vectorized.
-   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L238-L244>`__,
-       ``compute_z_poly``, lines 238--244
+   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L241-L250>`__,
+       ``compute_z_poly``, lines 241--250
      - The coefficients of the error locator polynomial above its degree are
        cleared through a mask that is computed from the degree. The compiler
        replaces the mask by a conditional jump on the comparison of the
@@ -617,11 +626,11 @@ The value barrier has the following limitations:
        is the number of erroneous symbols that the Reed-Solomon decoder
        corrects during decapsulation.
      - Value barrier on the mask, and on the mask of the same form in the
-       second loop of the function (line 250).
+       second loop of the function (line 257).
      - General limitation of the value-barrier method.
-   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L289-L298>`__,
-       ``compute_error_values``, lines 289--298 and 326--335, with the mask
-       computed in ``mask_nonzero_i32``, line 267
+   * - `code/reed_solomon.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/code/reed_solomon.rs#L302-L311>`__,
+       ``compute_error_values``, lines 302--311 and 340--349, with the mask
+       computed in ``mask_nonzero_i32``, line 280
      - Two loops run over all symbol positions and process, in an inner loop
        of fixed length, those positions that are marked as erroneous. The
        mark is applied as a mask, which is the same for the whole inner loop.
@@ -631,15 +640,15 @@ The value barrier has the following limitations:
      - Value barrier on the mask returned by ``mask_nonzero_i32``. This
        covers both masks of the inner loops, i.e. also the one that depends
        on the number of errors found so far. The mask that compares the loop
-       index with the number of errors (line 319) passes the value barrier
+       index with the number of errors (line 333) passes the value barrier
        as well.
      - General limitation of the value-barrier method. The inner loops are
        no longer vectorized.
-   * - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L320-L330>`__,
-       ``decapsulate_expanded``, lines 320--330, with the comparison in
+   * - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L325-L339>`__,
+       ``decapsulate_expanded``, lines 325--339, with the comparison in
        ``vect_compare``
-       (`vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L310-L317>`__,
-       lines 310--317)
+       (`vector/mod.rs <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L305-L312>`__,
+       lines 305--312)
      - At the end of the decapsulation the re-encrypted ciphertext is
        compared with the received one, and the result is applied as a mask
        that selects either the shared secret or the rejection value
@@ -658,7 +667,7 @@ The value barrier has the following limitations:
 
    \endgroup
 
-The line numbers refer to the revision of [HQC-Botan]_, which precedes the
+The line numbers refer to the revision of [HQC-Botan]_, which contains the
 countermeasures.
 
 Comparison with HQC v5.1

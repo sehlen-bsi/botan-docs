@@ -115,8 +115,8 @@
 .. [HQC-KAT] HQC Team. Reference implementation and known-answer tests, release v5.1.0.
    https://gitlab.com/pqc-hqc/hqc/-/tree/v5.1.0/kats/ref
 
-.. [HQC-Botan] Botan HQC implementation, branch ``add-hqc-rust``, revision ``97db152bb``.
-   https://github.com/falko-strenzke/botan/tree/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc
+.. [HQC-Botan] Botan HQC implementation, branch ``add-hqc-rust``, revision ``05f993e95``.
+   https://github.com/falko-strenzke/botan/tree/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc
 
 .. [EFD]
    Daniel J. Bernstein, Tanja Lange:
