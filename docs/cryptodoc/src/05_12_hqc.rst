@@ -571,15 +571,19 @@ The value barrier has the following limitations:
      - General limitation of the value-barrier method.
    * - `vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L151>`__,
        ``vect_write_support_to_vector``, line 151
-     - This issue is related to a secret-dependent shift and has two main aspects: First, on x86-64 and AArch64 the execution time of neither
-       depends on the shift amount, so that this report does not indicate a
-       leak on these architectures. Second, the shift by a secret value (``1u64 << pos``) is still reported by the applied timing-side-channel detection mechanism on the reference platform due to the corresponding code having been vectorized by the compiler. The tool
-       reports the vector shift instruction, but not the scalar shift
-       instruction. Forcing the compiler to apply the latter is therefore a countermeasure to suppress the false positive. 
-     - Value barrier on the shift amount, which makes the compiler use the
-       scalar shift instruction. 
-     - Variable time shift instructions on other
-       processors remains uncovered; the general limitation of the value-barrier method applies.
+     - This issue concerns a shift by a secret amount (``1u64 << pos``) and
+       has two aspects. First, the compiler vectorizes the corresponding
+       loop, and the tool reports the resulting vector shift instruction,
+       whereas it does not report the scalar shift instruction. Second, on
+       x86-64 and AArch64 the execution time of neither instruction depends
+       on the shift amount, so that the report does not indicate a leak on
+       these architectures. Leading the compiler to use the scalar
+       instruction is therefore a countermeasure that suppresses a false
+       positive.
+     - Value barrier on the shift amount, which leads the compiler to use
+       the scalar shift instruction.
+     - Variable time shift instructions on other processors remain
+       uncovered; the general limitation of the value-barrier method applies.
    * - `gf/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/gf/mod.rs#L163-L178>`__,
        ``gf_carryless_mul``, lines 163--178, as called through ``gf_mul`` in
        ``reed_solomon_encode``
@@ -631,6 +635,24 @@ The value barrier has the following limitations:
        as well.
      - General limitation of the value-barrier method. The inner loops are
        no longer vectorized.
+   * - `kem/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/kem/mod.rs#L320-L330>`__,
+       ``decapsulate_expanded``, lines 320--330, with the comparison in
+       ``vect_compare``
+       (`vector/mod.rs <https://github.com/falko-strenzke/botan/blob/97db152bbda27b5116c47962046393e6efe7dc36/src/lib/pubkey/hqc/rust/src/vector/mod.rs#L310-L317>`__,
+       lines 310--317)
+     - At the end of the decapsulation the re-encrypted ciphertext is
+       compared with the received one, and the result is applied as a mask
+       that selects either the shared secret or the rejection value
+       (implicit rejection). The compiler combines the results of three
+       comparisons of byte arrays and translates the selection to a
+       conditional jump to one of two code paths. The jump reveals whether
+       the ciphertext was
+       accepted, which is the information that the implicit rejection is
+       meant to hide.
+     - Value barrier on the selection mask, and on the result that
+       ``vect_compare`` returns. The selection is then compiled without a
+       jump on the result of the comparisons.
+     - General limitation of the value-barrier method.
 
 .. raw:: latex
 
