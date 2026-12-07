@@ -109,7 +109,7 @@
    "Hacker's Delight",
    July 2002
 
-.. [HQC-5.1] HQC Team. Hamming Quasi-Cyclic (HQC), version 5.1, 9 November 2026.
+.. [HQC] HQC Team. Hamming Quasi-Cyclic (HQC), version 5.1, 9 November 2026.
    https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf
 
 .. [HQC-KAT] HQC Team. Reference implementation and known-answer tests, release v5.1.0.

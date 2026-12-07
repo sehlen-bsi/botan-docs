@@ -11,11 +11,11 @@ encryption scheme into a KEM with implicit rejection.
 
 This section describes the Botan development branch ``add-hqc-rust`` at
 revision ``05f993e95`` [HQC-Botan]_. The comparison uses the HQC team's
-specification v5.1 of 9 November 2026 [HQC-5.1]_. Botan exposes the three
+specification v5.1 of 9 November 2026 [HQC]_. Botan exposes the three
 parameter sets under the algorithm name ``HQCr4``. The raw private key and the
 raw shared secret are each 32 bytes for all three sets.
 
-.. list-table:: HQC parameters and serialized sizes (Tables 8 and 9 of [HQC-5.1]_)
+.. list-table:: HQC parameters and serialized sizes (Tables 8 and 9 of [HQC]_)
    :header-rows: 1
 
    * - Botan mode
@@ -182,7 +182,7 @@ Algorithm Implementation
 ------------------------
 
 The algorithms below describe the raw KEM before any optional Botan key
-derivation function. In [HQC-5.1]_, :math:`k` is the dimension of the binary
+derivation function. In [HQC]_, :math:`k` is the dimension of the binary
 concatenated code, hence the length of its input message in bits. For HQC-1,
 HQC-3 and HQC-5, :math:`k` is 128, 192 and 256, respectively. The message
 length in bytes is :math:`b=k/8`. The Hamming weight of a binary vector is
@@ -197,7 +197,7 @@ ring length in the table. With :math:`X` denoting the polynomial variable,
 products are computed in :math:`R=\mathbb{F}_2[X]/(X^n-1)` and addition is
 coefficient-wise XOR. The encoder :math:`C` maps a :math:`k`-bit message to
 a codeword. This chapter denotes the codeword length in bits by :math:`L`.
-Table 2 of [HQC-5.1]_ writes this length as :math:`n_1 n'_2`: the shortened
+Table 2 of [HQC]_ writes this length as :math:`n_1 n'_2`: the shortened
 Reed–Solomon encoder produces :math:`n_1` symbols, and the duplicated
 Reed–Muller encoder represents each symbol with :math:`n'_2` bits.
 Write a ring element as a vector of :math:`n` bits in order of
@@ -231,7 +231,7 @@ Key Generation
       Let :math:`d` be its first 32 bytes and :math:`a` its last 32 bytes.
    3. Initialize a SHAKE256 state and absorb the 32-byte seed :math:`d`.
       Use its output bytes as input to the uniform fixed-weight rejection
-      sampler (Section 3.3 of [HQC-5.1]_) to generate :math:`y`. Starting
+      sampler (Section 3.3 of [HQC]_) to generate :math:`y`. Starting
       with the next unread byte of the same state, apply the sampler again
       to generate :math:`x`. Both :math:`x` and :math:`y` have Hamming weight
       exactly :math:`\omega`: exactly :math:`\omega` of their :math:`n`
@@ -271,7 +271,7 @@ Encapsulation
       element :math:`h` with SHAKE256 in the same way as in step 4 of key
       generation. Initialize a fresh SHAKE256 state and
       absorb :math:`\theta`. Apply the fixed-weight encryption sampler
-      (Section 3.3 of [HQC-5.1]_) three times to the successive output bytes
+      (Section 3.3 of [HQC]_) three times to the successive output bytes
       of this state to generate :math:`r_2`, :math:`e`, and :math:`r_1`, in that
       order. :math:`r_1` and :math:`r_2` have Hamming weight exactly
       :math:`\omega_r` and :math:`e` has Hamming weight exactly
@@ -329,7 +329,7 @@ Implementation Functions
 The three C++ entry points in ``hqc.cpp`` call the Rust implementation through
 the C ABI. The Rust file paths in the table are relative to
 ``src/lib/pubkey/hqc/rust/src/`` in [HQC-Botan]_. Section numbers refer to
-[HQC-5.1]_.
+[HQC]_.
 
 .. list-table:: HQC functions and corresponding specification algorithms
    :header-rows: 1
@@ -338,7 +338,7 @@ the C ABI. The Rust file paths in the table are relative to
 
    * - Implementation function
      - Source file
-     - Algorithm in HQC v5.1
+     - Algorithm and section in [HQC]_
    * - ``HQC_PrivateKey`` (RNG constructor)
      - `hqc.cpp <https://github.com/falko-strenzke/botan/blob/05f993e95d7fe930c24197b9143b7143c33f7ac1/src/lib/pubkey/hqc/hqc.cpp#L208>`__
      - HQC-KEM.Keygen, random seed (3.7)
@@ -428,7 +428,7 @@ The statements in this section describe the operations in the Rust source of
 Support Sampling
 ^^^^^^^^^^^^^^^^
 
-A fixed-weight vector is sampled in two steps (Section 3.3 of [HQC-5.1]_).
+A fixed-weight vector is sampled in two steps (Section 3.3 of [HQC]_).
 First, the support is generated, i.e. the list of the bit positions that are
 set to one. Second, ``vect_write_support_to_vector`` sets these bits in the
 packed vector. The positions are secret for the key vectors :math:`x,y` and
@@ -675,81 +675,148 @@ Comparison with HQC v5.1
 
 The parameter weights, field polynomial (0x11B), primitive field element
 (0x03), seed format, hash domains and order of sampling agree with
-[HQC-5.1]_. The following differences concern the implementation of the
-specified operations or the inputs accepted by Botan.
+[HQC]_. The following table lists the differences, which concern the
+implementation of the specified operations or the inputs accepted by Botan.
+The column "Assessment" states whether a difference is observable in the
+outputs when compared with an implementation that follows the specification
+literally, and whether it is relevant for performance or security.
 
-* **Randomness and seed expansion (Section 3.7).** The specification draws
-  the message and salt separately. Botan partitions one draw of the same
-  total length and passes the bytes to a deterministic Rust entry point.
-  For the same message and salt the resulting ciphertext and key agree.
-  Botan stores the seed and its derived public key. Its stateless decapsulation
-  call expands the seed afresh, including variable-time rejection sampling
-  (see :ref:`pubkey/hqc/constant_time/support_sampling`).
-  The standalone Rust API also offers a cached expanded key, an option
-  mentioned in v5.1. The C ABI used by Botan exposes the seed-based path.
+.. raw:: latex
 
-* **Fixed-weight samplers (Section 3.3).** To choose which bits of a secret
-  vector to set to one, the key sampler reads three bytes at a time from
-  SHAKE256 as a little-endian integer :math:`z`. It selects bit position
-  :math:`z\bmod n` if :math:`z<n\lfloor 2^{24}/n\rfloor` and that position
-  has not already been selected for this vector. The specification's
-  ``SampleSupport1`` skips an out-of-range value immediately and stops its
-  duplicate check at the first match. Botan uses Barrett reduction and checks
-  every previously selected position. Given the same SHAKE256 input stream,
-  the two procedures therefore set the same bits in :math:`y` and consume
-  the same number of bytes, so sampling :math:`x` begins at the same byte.
-  The encryption sampler resolves collisions with masks, and both samplers
-  construct the packed vector by scanning destination words. The pseudocode
-  sets the indexed bits directly.
+   \begingroup
+   \let\hqcorigunderscore\_
+   \renewcommand{\_}{\hqcorigunderscore\allowbreak}
 
-* **Polynomial multiplication (Section 3.4, Table 5).** The specification
-  describes parameter-specific combinations of Toom–Cook and Karatsuba.
-  ``rust/src/gf2x/mod.rs`` uses recursive two-way Karatsuba for all three
-  sets and schoolbook multiplication at 16 words or fewer. Reduction modulo
-  :math:`X^n-1` gives the same ring product.
+.. list-table:: Differences between [HQC]_ and the Botan implementation
+   :header-rows: 1
+   :class: longtable
+   :widths: 17 24 27 32
 
-* **Reed–Solomon decoding (Section 3.5.2).** The syndromes are the specified
-  values :math:`S_i=r(\alpha^i)`. Botan's ``compute_syndromes`` takes the
-  powers :math:`(\alpha^i)^j` from a precomputed table, whereas
-  ``RS.Decode.EvaluatePoly`` advances a running power. For error correction,
-  the pseudocode evaluates the locator at the systematic message positions and
-  uses its odd part to compute the correction there. In
-  ``rust/src/code/reed_solomon.rs``, Rust finds the locator roots with an
-  additive FFT and computes error magnitudes from products over error
-  locations. It corrects the shortened codeword before extracting the
-  message. Furthermore, ``compute_elp`` does not bound the tracked locator
-  degree by the correction capacity :math:`t_1`, as
-  ``RS.Decode.ComputeErrorLocatorPolynomial`` does, and ``compute_z_poly``
-  clears the coefficients above that degree. Within the correction radius
-  both procedures recover the uniquely determined message. Outside that
-  radius each returns a best-effort candidate, and the two candidates need
-  not be equal. Acceptance is decided by KEM re-encryption, so the shared
-  secret differs only if exactly one of the candidates re-encrypts to the
-  received ciphertext.
+   * - Aspect
+     - HQC Spec
+     - Botan Implementation
+     - Assessment
+   * - Randomness for encapsulation ([HQC]_, Section 3.7)
+     - HQC-KEM.Encaps samples the message :math:`m` of
+       :math:`\lceil k/8\rceil` bytes uniformly at random (step 1) and then
+       the salt of 16 bytes uniformly at random (step 2). The source of the
+       random bytes is not specified.
+     - Botan draws the same total number of bytes from its random number
+       generator in one call. It takes the first :math:`\lceil k/8\rceil`
+       bytes as the message and the remaining 16 bytes as the salt and
+       passes them to a deterministic Rust entry point.
+     - Not observable. For the same message and salt the resulting
+       ciphertext and key agree. Not relevant for performance or security.
+   * - Private key expansion ([HQC]_, Section 3.7)
+     - HQC-KEM.Decaps recomputes the key pair and :math:`\sigma` from the
+       seed (steps 1 to 6). The list of changes of v5.1 names the caching of
+       expanded keys as a mitigation of this overhead.
+     - Botan stores the seed and its derived public key. Its stateless
+       decapsulation call expands the seed afresh. The standalone Rust API
+       also offers a cached expanded key. The C ABI used by Botan exposes
+       the seed-based path.
+     - Not observable in the outputs. Performance: each decapsulation
+       includes the expansion of the seed. Security: the expansion includes
+       the variable-time rejection sampling, which is thus executed in each
+       decapsulation (see :ref:`pubkey/hqc/constant_time/support_sampling`).
+   * - Fixed-weight samplers ([HQC]_, Section 3.3)
+     - ``SampleSupport1`` skips an out-of-range value immediately and stops
+       its duplicate check at the first match. The pseudocode sets the
+       indexed bits of the vector directly.
+     - To choose which bits of a secret vector to set to one, the key
+       sampler reads three bytes at a time from SHAKE256 as a little-endian
+       integer :math:`z`. It selects bit position :math:`z\bmod n` if
+       :math:`z<n\lfloor 2^{24}/n\rfloor` and that position has not already
+       been selected for this vector. Botan uses Barrett reduction and
+       checks every previously selected position. The encryption sampler
+       resolves collisions with masks, and both samplers construct the
+       packed vector by scanning destination words.
+     - Not observable. Given the same SHAKE256 input stream, the two
+       procedures set the same bits in :math:`y` and consume the same number
+       of bytes, so sampling :math:`x` begins at the same byte. Security:
+       the differences belong to the measures against timing side channels,
+       which are assessed in
+       :ref:`pubkey/hqc/constant_time/support_sampling`.
+   * - Polynomial multiplication ([HQC]_, Section 3.4, Table 5)
+     - Parameter-specific combinations of Toom–Cook and Karatsuba.
+     - ``rust/src/gf2x/mod.rs`` uses recursive two-way Karatsuba for all
+       three sets and schoolbook multiplication at 16 words or fewer.
+     - Not observable. Reduction modulo :math:`X^n-1` gives the same ring
+       product. Relevant for performance only.
+   * - Reed–Solomon decoding ([HQC]_, Section 3.5.2)
+     - The syndromes are :math:`S_i=r(\alpha^i)`, for which
+       ``RS.Decode.EvaluatePoly`` advances a running power. For error
+       correction, the pseudocode evaluates the locator at the systematic
+       message positions and uses its odd part to compute the correction
+       there. The computation of the error locator polynomial bounds the
+       tracked locator degree by the correction capacity :math:`t_1`.
+     - The syndromes are the specified values. ``compute_syndromes`` takes
+       the powers :math:`(\alpha^i)^j` from a precomputed table. In
+       ``rust/src/code/reed_solomon.rs``, Rust finds the locator roots with
+       an additive FFT and computes error magnitudes from products over
+       error locations. It corrects the shortened codeword before extracting
+       the message. ``compute_elp`` does not bound the tracked locator
+       degree by :math:`t_1`, and ``compute_z_poly`` clears the coefficients
+       above that degree.
+     - Not observable in practice. Within the correction radius both
+       procedures recover the uniquely determined message. Outside that
+       radius each returns a best-effort candidate, and the two candidates
+       need not be equal. The decapsulation accepts a candidate only if its
+       re-encryption equals the received ciphertext. Otherwise it returns
+       the fallback :math:`\bar K`, which does not depend on the candidate.
+       If neither candidate is accepted, both implementations thus return
+       the same :math:`\bar K`. This is the case for every ciphertext that
+       is not the encryption of a message under the randomness derived from
+       that message and the salt, i.e. for all modified or malformed
+       ciphertexts. Two different candidates cannot both be accepted. The
+       shared secrets therefore differ only if one of the two candidates is
+       accepted. This requires a correctly generated ciphertext for which
+       the error lies outside the correction radius, i.e. a decryption
+       failure, and for which one of the two decoders nevertheless returns
+       the encapsulated message. The probability of this event is bounded
+       by the decryption failure rate of the parameter set, which Table 8
+       of [HQC]_ states as less than :math:`2^{-127}` for HQC-1,
+       :math:`2^{-192}` for HQC-3 and :math:`2^{-256}` for HQC-5.
+       Accordingly, the
+       difference also does not appear in a test in which both
+       implementations use the same private key. Not relevant for security.
+   * - Reed–Muller encoding ([HQC]_, Section 3.5.3)
+     - The published encoder selects rows of a byte matrix.
+       ``dRM.Decode.ExpandAndSum`` reads the duplicated words with bit index
+       :math:`7-k`.
+     - ``rust/src/code/reed_muller.rs`` combines equivalent masks in four
+       32-bit words. The decoder reads the duplicated words as 32-bit words
+       and reverses the bit index within each byte.
+     - Not observable. The encoder yields the same codewords, and the
+       decoder agrees with ``dRM.Decode.ExpandAndSum``. The Hadamard
+       transform and the smallest-index tie rule of the peak search follow
+       the specification.
+   * - Implicit rejection ([HQC]_, Section 3.7)
+     - The final condition includes a decoder failure symbol as well as
+       ciphertext inequality.
+     - ``rust/src/kem/mod.rs`` uses ciphertext equality as its sole
+       selection criterion and computes both keys.
+     - Not observable. The concrete decoders in Section 3.5 of [HQC]_
+       always return a candidate, so that the two conditions
+       coincide. Security: the mask describes the Rust source operation. It
+       does not establish constant-time execution of compiled code (see
+       :ref:`pubkey/hqc/constant_time/compiler_optimization`).
+   * - Input validation and key containers
+     - The specification operates on fixed-size keys and ciphertexts.
+     - Botan rejects incorrect lengths at its API boundary and requires
+       unused high bits in the last public-key byte to be zero. For a
+       correctly sized ciphertext, all received bytes, including any unused
+       high bits of :math:`u`, enter the comparison and the fallback hash.
+       For X.509 and PKCS #8, Botan uses per-mode OIDs under its private arc
+       and requires absent algorithm parameters.
+     - Observable only for inputs outside the domain of the specification,
+       i.e. incorrect lengths and non-zero unused bits of the public key.
+       The X.509 and PKCS #8 wrappers are Botan conventions outside the raw
+       key formats of [HQC]_.
 
-* **Reed–Muller encoding (Section 3.5.3).** The published encoder selects rows
-  of a byte matrix. ``rust/src/code/reed_muller.rs`` combines equivalent masks
-  in four 32-bit words. The decoder agrees with
-  ``dRM.Decode.ExpandAndSum``: it reads the duplicated words as 32-bit words
-  and reverses the bit index within each byte, as the pseudocode does with bit
-  index :math:`7-k`. The Hadamard transform and the smallest-index tie rule
-  of the peak search follow the specification.
+.. raw:: latex
 
-* **Implicit rejection (Section 3.7).** The specification's final condition
-  includes a decoder failure symbol as well as ciphertext inequality. Its
-  concrete decoders in Section 3.5 always return a candidate. Accordingly,
-  ``rust/src/kem/mod.rs`` uses ciphertext equality as its sole selection
-  criterion and computes both keys. The mask describes the Rust source
-  operation. It does not establish constant-time execution of compiled code.
-
-* **Input validation and key containers.** The specification operates on
-  fixed-size keys and ciphertexts. Botan rejects incorrect lengths at its
-  API boundary and requires unused high bits in the last public-key byte to
-  be zero. For a correctly sized ciphertext, all received bytes, including
-  any unused high bits of :math:`u`, enter the comparison and the fallback
-  hash. For X.509 and PKCS #8, Botan uses per-mode OIDs under its private
-  arc and requires absent algorithm parameters. These wrappers are Botan
-  conventions outside the raw key formats of [HQC-5.1]_.
+   \endgroup
 
 The three sets of 100 known-answer tests from the team's release v5.1.0
 [HQC-KAT]_ reproduce the branch's ``hqc_kat.vec`` when converted with
