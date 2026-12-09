@@ -666,7 +666,7 @@ literally, and whether it is relevant for performance or security.
 .. list-table:: Differences between [HQC]_ and the Botan implementation
    :header-rows: 1
    :class: longtable
-   :widths: 17 24 27 32
+   :widths: 17 31 24 28
 
    * - Aspect
      - HQC Spec
@@ -695,24 +695,72 @@ literally, and whether it is relevant for performance or security.
        includes the expansion of the seed. Security: the expansion includes
        the variable-time rejection sampling, which is thus executed in each
        decapsulation (see :ref:`pubkey/hqc/constant_time/support_sampling`).
-   * - Fixed-weight samplers ([HQC]_, Section 3.3)
-     - ``SampleSupport1`` skips an out-of-range value immediately and stops
-       its duplicate check at the first match. The pseudocode sets the
-       indexed bits of the vector directly.
-     - To choose which bits of a secret vector to set to one, the key
-       sampler reads three bytes at a time from SHAKE256 as a little-endian
-       integer :math:`z`. It selects bit position :math:`z\bmod n` if
-       :math:`z<n\lfloor 2^{24}/n\rfloor` and that position has not already
-       been selected for this vector. Botan uses Barrett reduction and
-       checks every previously selected position. The encryption sampler
-       resolves collisions with masks, and both samplers construct the
-       packed vector by scanning destination words.
+   * - Key sampler, candidates out of range ([HQC]_, Section 3.3)
+     - ``SampleSupport1`` reads a candidate of three bytes and skips it
+       immediately if it is not smaller than the rejection threshold
+       (lines 6 to 8). The reduction and the duplicate check are not
+       executed for such a candidate.
+     - ``vect_generate_random_support1`` executes the reduction and the
+       duplicate check for every candidate. The comparison with the
+       threshold :math:`n\lfloor 2^{24}/n\rfloor` yields one bit of the
+       acceptance decision and causes no branch.
+     - Not observable. The same candidates are rejected. Performance: the
+       work for a candidate out of range is not saved, which is negligible
+       since such candidates are rare (see
+       :ref:`pubkey/hqc/constant_time/support_sampling`). Security: whether
+       a candidate is out of range does not depend on the resulting vector.
+       Botan treats all candidates alike so that the acceptance decision is
+       the only value on which the control flow depends.
+   * - Key sampler, reduction modulo :math:`n` ([HQC]_, Section 3.3)
+     - ``SampleSupport1`` computes ``candidate mod n`` (line 9).
+     - ``barrett_reduce`` computes the residue by a Barrett reduction with
+       the precomputed value :math:`\lfloor 2^{32}/n\rfloor` and a masked
+       final subtraction.
+     - Not observable. The residue is the same. Security: the candidate is
+       secret, and the reduction uses no division instruction and no other
+       variable-time construct.
+   * - Key sampler, duplicate check and acceptance ([HQC]_, Section 3.3)
+     - ``SampleSupport1`` compares the candidate with the positions selected
+       so far and stops at the first match (lines 11 to 16). It stores the
+       candidate and advances the index only if no match was found (lines
+       17 to 20).
+     - ``vect_generate_random_support1`` compares the candidate with every
+       position selected so far. It always writes the candidate to the
+       current index and advances the index by the acceptance bit, so that
+       a rejected candidate is overwritten in the next iteration. The
+       acceptance bit combines the range check and the duplicate check and
+       is the only value declared public.
      - Not observable. Given the same SHAKE256 input stream, the two
-       procedures set the same bits in :math:`y` and consume the same number
-       of bytes, so sampling :math:`x` begins at the same byte. Security:
-       the differences belong to the measures against timing side channels,
-       which are assessed in
+       procedures accept the same candidates and consume the same number of
+       bytes, so that the sampling of the next vector begins at the same
+       byte. Security: the early exit of the pseudocode depends on which of
+       the selected positions was repeated. Botan reveals only whether a
+       candidate was accepted, which is assessed in
        :ref:`pubkey/hqc/constant_time/support_sampling`.
+   * - Encryption sampler, collisions ([HQC]_, Section 3.3)
+     - ``SampleSupport2`` resolves collisions by a branch for each
+       comparison: if ``support[i]`` equals ``support[j]``, it is replaced
+       by :math:`i` (lines 9 to 11).
+     - ``vect_generate_random_support2`` accumulates the comparisons of
+       ``support[i]`` with all later entries in one flag and then replaces
+       the entry by :math:`i` through a mask.
+     - Not observable. The replacement value is :math:`i` irrespective of
+       the number of matching entries, so that both procedures return the
+       same support. Security: no branch on the comparison of secret
+       positions.
+   * - Vector from support ([HQC]_, Section 3.3)
+     - ``ComputeVectorFromSupport`` represents the vector as bytes and sets
+       bit ``support[i] mod 8`` of the byte with index
+       :math:`\lfloor\mathtt{support[i]}/8\rfloor` directly.
+     - ``vect_write_support_to_vector`` represents the vector as 64-bit
+       words. For each word of the vector it runs over all entries of the
+       support and adds the bit of an entry through a mask if the entry
+       lies in that word.
+     - Not observable. The same bits are set. Security: the memory
+       addresses accessed do not depend on the secret positions.
+       Performance: the number of operations is the product of the number
+       of words and the weight, whereas the pseudocode needs one write per
+       position.
    * - Polynomial multiplication ([HQC]_, Section 3.4, Table 5)
      - Parameter-specific combinations of Toom–Cook and Karatsuba.
      - ``rust/src/gf2x/mod.rs`` uses recursive two-way Karatsuba for all
@@ -747,38 +795,38 @@ literally, and whether it is relevant for performance or security.
        the measures against timing side channels (see
        :ref:`pubkey/hqc/constant_time/compiler_optimization`).
    * - Reed–Muller encoding ([HQC]_, Section 3.5.3)
-     - The published encoder selects rows of a byte matrix.
-       ``dRM.Decode.ExpandAndSum`` reads the duplicated words with bit index
-       :math:`7-k`.
-     - ``rust/src/code/reed_muller.rs`` combines equivalent masks in four
-       32-bit words. The decoder reads the duplicated words as 32-bit words
-       and reverses the bit index within each byte.
-     - Not observable. The encoder yields the same codewords, and the
-       decoder agrees with ``dRM.Decode.ExpandAndSum``. The Hadamard
-       transform and the smallest-index tie rule of the peak search follow
-       the specification.
+     - ``RM.Encode`` tests each of the eight bits of the message byte and,
+       if the bit is set, adds the corresponding row of the generator
+       matrix to the codeword (lines 2 to 8). The matrix and the codeword
+       are represented as bytes.
+     - ``encode`` in ``rust/src/code/reed_muller.rs`` expands each message
+       bit to a mask and adds the row combined with that mask. The rows
+       and the codeword are represented as four 32-bit words.
+     - Not observable. The same codewords result. Security: the message
+       byte is secret, and the source contains no branch on its bits.
+   * - Reed–Muller decoding, peak search ([HQC]_, Section 3.5.3)
+     - ``dRM.Decode.FindPeaks`` updates the peak by a branch if the
+       magnitude of a coefficient exceeds that of the current peak (lines 6
+       to 9), and sets the most significant bit of the result by a branch
+       if the value at the peak is positive (lines 11 to 13).
+     - ``find_peaks`` computes the magnitude, the update of the peak and
+       the most significant bit of the result through masks.
+     - Not observable. The same byte results. In particular, the peak with
+       the smallest index is selected among several of equal magnitude, as
+       in the pseudocode. Security: the coefficients are secret, and the
+       source contains no branch on them.
    * - Implicit rejection ([HQC]_, Section 3.7)
-     - The final condition includes a decoder failure symbol as well as
-       ciphertext inequality.
-     - ``rust/src/kem/mod.rs`` uses ciphertext equality as its sole
-       selection criterion and computes both keys.
-     - Not observable. The concrete decoders in Section 3.5 of [HQC]_
-       always return a candidate, so that the two conditions
-       coincide. Security: the mask describes the Rust source operation. It
-       does not establish constant-time execution of compiled code (see
-       :ref:`pubkey/hqc/constant_time/compiler_optimization`).
-   * - Input validation and key containers
-     - The specification operates on fixed-size keys and ciphertexts.
-     - Botan rejects incorrect lengths at its API boundary and requires
-       unused high bits in the last public-key byte to be zero. For a
-       correctly sized ciphertext, all received bytes, including any unused
-       high bits of :math:`u`, enter the comparison and the fallback hash.
-       For X.509 and PKCS #8, Botan uses per-mode OIDs under its private arc
-       and requires absent algorithm parameters.
-     - Observable only for inputs outside the domain of the specification,
-       i.e. incorrect lengths and non-zero unused bits of the public key.
-       The X.509 and PKCS #8 wrappers are Botan conventions outside the raw
-       key formats of [HQC]_.
+     - ``HQC-KEM.Decaps`` replaces the shared secret by the rejection key
+       :math:`\bar K` if the decryption returned the failure symbol
+       :math:`\bot` or the re-encrypted ciphertext differs from the
+       received one (line 13). The replacement is written as a branch.
+     - ``decapsulate_expanded`` in ``rust/src/kem/mod.rs`` tests only
+       whether the ciphertexts are equal. It computes both keys and selects
+       between them through a mask.
+     - Not observable. ``RS.Decode`` and ``dRM.Decode`` of [HQC]_ always
+       return a candidate message and do not signal a failure, so that the
+       first condition never applies. Security: whether the ciphertext was
+       accepted is secret, and the source contains no branch on it.
 
 .. raw:: latex
 
