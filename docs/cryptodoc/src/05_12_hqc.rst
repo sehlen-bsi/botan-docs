@@ -98,22 +98,9 @@ The build system integration currently has the restrictions listed in the
 following table. If the module is enabled in a configuration that falls under
 one of them, ``configure.py`` terminates with an error.
 
-.. raw:: latex
-
-   \begingroup
-   \sphinxsetup{TableRowColorOdd={gray}{1}, TableRowColorEven={gray}{0.86}}
-
-.. raw:: html
-
-   <style>
-   table.hqc-build-restrictions tbody tr:nth-child(odd) { background-color: #ffffff; }
-   table.hqc-build-restrictions tbody tr:nth-child(even) { background-color: #dbdbdb; }
-   </style>
-
 .. list-table:: Current restrictions of the HQC build system integration
    :header-rows: 1
    :widths: 35 65
-   :class: hqc-build-restrictions
 
    * - Restriction
      - Reason
@@ -128,10 +115,6 @@ one of them, ``configure.py`` terminates with an error.
        files is not possible. The Rust library would have to be built
        separately and linked to the code compiled from the amalgamation. A
        solution for this still needs to be determined.
-
-.. raw:: latex
-
-   \endgroup
 
 .. _pubkey/hqc/ci_tests:
 
@@ -668,10 +651,8 @@ in the decoder for the compiler and target named above.
 Comparison with HQC v5.1
 ------------------------
 
-The parameter weights, field polynomial (0x11B), primitive field element
-(0x03), seed format, hash domains and order of sampling agree with
-[HQC]_. The following table lists the differences, which concern the
-implementation of the specified operations or the inputs accepted by Botan.
+The following table lists the differences between [HQC]_ and the Botan implementation, which concern the
+specified operations or the inputs accepted by Botan.
 The column "Assessment" states whether a difference is observable in the
 outputs when compared with an implementation that follows the specification
 literally, and whether it is relevant for performance or security.
